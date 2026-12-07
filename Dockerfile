@@ -50,7 +50,7 @@ RUN jar xf /build/app.jar LICENSE.md NOTICE META-INF/NOTICE META-INF/THIRD-PARTY
 # A moving tag (17-jre-jammy) plus the GitHub Actions build cache can put a different JDK into a rebuilt image, so
 # neither stage uses one. To update: pick a tag and take its index digest from
 # `docker buildx imagetools inspect eclipse-temurin:<tag>`. Dependabot proposes these bumps weekly.
-FROM eclipse-temurin:17.0.21.1_2-jre-jammy@sha256:0197d17ef5317724fda570ba2263b5e011fa32663339a880414fdb186884a611 AS jre-amd64
+FROM eclipse-temurin:17.0.21.1_2-jre-jammy@sha256:fd8fcfc0a08450cb9989b780d5c2d4e62d10d94bb7a0624e41d5431dc09fbaf9 AS jre-amd64
 FROM eclipse-temurin:17.0.21_9-jre-jammy@sha256:57587209f7b7f291c66fe80c9779efa9dde4ec199160cbb5c38ec2fe27a78bc4 AS jre-arm64
 
 # hadolint ignore=DL3006
