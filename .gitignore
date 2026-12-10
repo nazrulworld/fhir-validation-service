@@ -86,3 +86,8 @@ compose.override.yaml
 site/_redoc/node_modules/
 site/.bundle/
 site/vendor/
+
+# Local tooling / spec-kit artifacts (not tracked)
+.claude/
+.specify/
+specs/
