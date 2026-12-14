@@ -39,7 +39,7 @@ x-validator: &validator
 
 services:
   postgres:
-    image: postgres:16.8-alpine
+    image: postgres:18.7-alpine
     environment:
       POSTGRES_DB: ${FV_PG_DATABASE:-fhir_validator}
       POSTGRES_USER: ${FV_PG_USER:-postgres}
