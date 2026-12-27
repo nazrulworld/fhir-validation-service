@@ -238,7 +238,9 @@ public class IgPackageService {
                         List<String> sharedNow = resolution.resolved().stream()
                                 .filter(p -> sharedPackage.test(fhirVersion, p)).toList();
                         List<String> unshared = resolution.resolved().stream().filter(p -> !sharedNow.contains(p)).toList();
-                        return PostgresPackageCacheManager.expandedBytes(tx, unshared)
+                        // Spec 015 FR-015 (research R3): hold the packages so a concurrent delete can't remove them.
+                        return lockStoredPackages(tx, resolution.resolved(), List.of(key))
+                                .compose(v -> PostgresPackageCacheManager.expandedBytes(tx, unshared))
                                 .compose(bytes -> PostgresPackageCacheManager.expandedBytes(tx, sharedNow)
                                         .compose(sharedBytes -> admitBuild.apply(bytes,
                                                 nzi.fhir.validator.core.validator.HeapBudget.sharedBytes(sharedBytes))))
@@ -261,6 +263,205 @@ public class IgPackageService {
                 .onSuccess(r -> logger.info("Included IG {}#{} in {} (revision {}, owner {}, shareable {}) by {}", name,
                         requestedVersion, fhirVersion, r.getLong("revision"), r.getString("owner"), r.getBoolean("shareable"),
                         caller.label()));
+    }
+
+    /**
+     * Locks the stored rows of a new context's packages ({@code FOR KEY SHARE}) after the version row is locked, and
+     * fails when one of them was deleted since the catalog was read (spec 015 FR-015, research R3): a named IG with
+     * 404 {@code package-not-found}, a dependency with 424 {@code dependency-not-found} (not named). Core packages are
+     * never stored rows of a context and are skipped.
+     */
+    static Future<Void> lockStoredPackages(SqlClient tx, List<String> resolved, List<String> namedIgs) {
+        List<String> wanted = new ArrayList<>(new TreeSet<>(resolved));
+        for (String ig : namedIgs) {
+            if (!wanted.contains(ig)) {
+                wanted.add(ig);
+            }
+        }
+        wanted.removeIf(p -> DependencyResolver.isCore(p.substring(0, Math.max(0, p.indexOf('#')))));
+        if (wanted.isEmpty()) {
+            return Future.succeededFuture();
+        }
+        String[] ids = wanted.stream().map(p -> p.substring(0, p.indexOf('#'))).toArray(String[]::new);
+        String[] versions = wanted.stream().map(p -> p.substring(p.indexOf('#') + 1)).toArray(String[]::new);
+        return tx.preparedQuery(("SELECT g.ig_package_id, g.ig_package_version FROM %s.fhir_implementation_guides g "
+                        + "JOIN unnest($1::text[], $2::text[]) AS w(id, ver) ON g.ig_package_id = w.id AND g.ig_package_version = w.ver "
+                        + "ORDER BY g.id FOR KEY SHARE OF g").formatted(DB_POSTGRES_SCHEMA_NAME))
+                .execute(Tuple.tuple().addArrayOfString(ids).addArrayOfString(versions))
+                .compose(rows -> {
+                    Set<String> found = new java.util.HashSet<>();
+                    rows.forEach(r -> found.add(r.getString(0) + "#" + r.getString(1)));
+                    for (String ig : namedIgs) {
+                        if (!found.contains(ig)) {
+                            return Future.failedFuture(ProblemException.packageNotStored(ig));
+                        }
+                    }
+                    return found.size() == wanted.size() ? Future.succeededFuture()
+                            : Future.failedFuture(ProblemException.dependencyUnavailable());
+                });
+    }
+
+    /**
+     * {@code GET /{version}/validator} (spec 015 US1): the committed context set of {@code fhirVersion}, read from
+     * PostgreSQL (FR-004), also for a FHIR version not served here (FR-005). Every key is listed; owner, sharing and
+     * terminology only for contexts the caller may use (FR-006).
+     */
+    public Future<JsonObject> contexts(Caller caller, SupportedFhirVersion fhirVersion) {
+        return ConfigRevisionRepository.read(pgPool, fhirVersion.name())
+                .compose(row -> loadCatalogWithAccess(pgPool).map(catalog -> {
+                    JsonObject result = new JsonObject()
+                            .put("fhirVersion", fhirVersion.name())
+                            .put("revision", row.map(ConfigRevisionRepository.ConfigRow::revision).orElse(0L))
+                            .put("active", servedVersions.contains(fhirVersion));
+                    JsonArray included = new JsonArray();
+                    JsonArray contexts = new JsonArray();
+                    row.ifPresent(r -> {
+                        for (String key : r.included()) {
+                            included.add(key);
+                            JsonObject entry = new JsonObject()
+                                    .put("key", key)
+                                    .put("aliases", new JsonArray(nzi.fhir.validator.core.validator.ContextAliases.aliasesFor(key)));
+                            Access access = r.access().get(key);
+                            if (mayUseContext(caller, key, access, catalog)) {
+                                entry.put("owner", access.ownerShortName())
+                                        .put("shareable", access.shareable())
+                                        .put("terminology", r.terminologyOf(key).toJson());
+                            }
+                            String reason = r.inactive().get(key);
+                            entry.put("active", reason == null);
+                            if (reason != null) {
+                                entry.put("inactiveReason", reason);
+                            }
+                            contexts.add(entry);
+                        }
+                    });
+                    return result.put("included", included).put("contexts", contexts);
+                }));
+    }
+
+    /**
+     * The rule of {@link AccessPolicy#canUseContext}, on data read from PostgreSQL: the system organisation, the
+     * context's owner, or a caller who may use the context and every stored package it resolves to.
+     */
+    private static boolean mayUseContext(Caller caller, String key, Access access, CatalogWithAccess catalog) {
+        if (caller.system() || (access != null && caller.owns(access.owner()))) {
+            return true;
+        }
+        if (!AccessPolicy.canUse(caller, access)) {
+            return false;
+        }
+        UUID owner = access.owner();
+        DependencyResolver.Resolution resolution = DependencyResolver.resolve(
+                nzi.fhir.validator.core.validator.SnapshotKey.membersOf(key), catalog.catalog(),
+                p -> AccessPolicy.selectableFor(owner, catalog.access().get(p)));
+        for (String p : resolution.resolved()) {
+            Access a = catalog.access().get(p);
+            if (a != null && !AccessPolicy.canUse(caller, a)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * {@code GET /igs} (spec 015 US2): the stored packages the caller may use (owned or shareable; all for the system
+     * organisation), ordered by name, then version order with text order as tie-break (FR-007 to FR-011).
+     */
+    public Future<JsonObject> listPackages(Caller caller) {
+        return pgPool.query(("SELECT g.ig_package_id, g.ig_package_version, g.source, octet_length(g.content_raw), g.owner, "
+                        + "o.name_short, g.is_shareable FROM %s.fhir_implementation_guides g JOIN %s.organisations o "
+                        + "ON o.id = g.owner ORDER BY g.ig_package_id").formatted(DB_POSTGRES_SCHEMA_NAME, DB_POSTGRES_SCHEMA_NAME))
+                .execute()
+                .map(rows -> {
+                    List<JsonObject> packages = new ArrayList<>();
+                    for (io.vertx.sqlclient.Row row : rows) {
+                        Access access = new Access(row.getUUID(4), row.getString(5), row.getBoolean(6));
+                        if (!AccessPolicy.canUse(caller, access)) {
+                            continue;
+                        }
+                        packages.add(new JsonObject()
+                                .put("name", row.getString(0))
+                                .put("version", row.getString(1))
+                                .put("source", sourceLabel(row.getString(2)))
+                                .put("size", row.getLong(3))
+                                .put("owner", access.ownerShortName())
+                                .put("shareable", access.shareable()));
+                    }
+                    packages.sort(java.util.Comparator.<JsonObject, String>comparing(j -> j.getString("name"))
+                            .thenComparing(j -> j.getString("version"), nzi.fhir.validator.core.npm.PackageVersionComparator.INSTANCE)
+                            .thenComparing(j -> j.getString("version")));
+                    return new JsonObject().put("packages", new JsonArray(packages));
+                });
+    }
+
+    /** FR-008: the stored source as the list reports it. */
+    static String sourceLabel(String source) {
+        if ("UPLOAD".equals(source)) {
+            return "uploaded";
+        }
+        return "REGISTRY".equals(source) || "URL".equals(source) ? "downloaded" : "unknown";
+    }
+
+    /**
+     * {@code DELETE /igs/{name}/{version}} (spec 015 US3). Refused with 409 {@code package-in-use} while any context of
+     * any FHIR version (active or not, any owner) has the package as an IG or resolved dependency; 404 when it is not
+     * stored or the caller neither owns it nor is the system organisation. Every configuration row is locked first, so
+     * no include can start using the package before the delete commits (FR-015).
+     */
+    public Future<Void> deletePackage(Caller caller, String name, String version) {
+        if (name == null || name.isBlank() || version == null || version.isBlank() || "latest".equalsIgnoreCase(version)
+                || VersionSeries.isSeries(version) || !PostgresPackageCacheManager.isValidVersionLabel(version)) {
+            return Future.failedFuture(new ProblemException(400, "invalid-request",
+                    "An exact package version is required to delete a package (no latest, no version series)"));
+        }
+        String target = name + "#" + version;
+        return pgPool.withTransaction(tx -> ConfigRevisionRepository.lockAll(tx)
+                        .compose(rows -> loadCatalogWithAccess(tx).compose(catalog -> {
+                            Access access = catalog.access().get(target);
+                            if (access == null || !(caller.system() || caller.owns(access.owner()))) {
+                                return Future.failedFuture(ProblemException.packageNotStored(target));
+                            }
+                            List<JsonObject> usedBy = usage(rows, catalog, target);
+                            if (!usedBy.isEmpty()) {
+                                return Future.failedFuture(ProblemException.packageInUse(target, usedBy));
+                            }
+                            return PostgresPackageCacheManager.deleteInTransaction(tx, name, version)
+                                    .compose(deleted -> deleted ? Future.<Void>succeededFuture()
+                                            : Future.failedFuture(ProblemException.packageNotStored(target)));
+                        })))
+                .onSuccess(v -> {
+                    cacheManager.notifyStored(target);
+                    logger.info("Deleted package {} by {}", target, caller.label());
+                });
+    }
+
+    /** The contexts that use {@code target}, sorted by FHIR version (release order), then context key (FR-014). */
+    static List<JsonObject> usage(Map<String, ConfigRevisionRepository.ConfigRow> rows, CatalogWithAccess catalog,
+                                  String target) {
+        List<String[]> found = new ArrayList<>();
+        rows.forEach((label, row) -> {
+            for (String key : row.included()) {
+                List<String> members = nzi.fhir.validator.core.validator.SnapshotKey.membersOf(key);
+                Access contextAccess = row.access().get(key);
+                UUID owner = contextAccess == null ? null : contextAccess.owner();
+                boolean used = members.contains(target) || DependencyResolver.resolve(members, catalog.catalog(),
+                        p -> AccessPolicy.selectableFor(owner, catalog.access().get(p))).resolved().contains(target);
+                if (used) {
+                    found.add(new String[]{label, key});
+                }
+            }
+        });
+        found.sort(java.util.Comparator.<String[]>comparingInt(e -> releaseOrder(e[0])).thenComparing(e -> e[0])
+                .thenComparing(e -> e[1]));
+        return found.stream().map(e -> new JsonObject().put("fhirVersion", e[0]).put("context", e[1])).toList();
+    }
+
+    private static int releaseOrder(String label) {
+        try {
+            return SupportedFhirVersion.valueOf(label).ordinal();
+        } catch (IllegalArgumentException e) {
+            return Integer.MAX_VALUE;
+        }
     }
 
     static final String ALREADY_INCLUDED_WARNING = "Already included; change sharing with PATCH /{version}/validator";
@@ -461,7 +662,9 @@ public class IgPackageService {
         List<String> resolved = resolution.resolved();
         List<String> sharedNow = resolved.stream().filter(p -> sharedPackage.test(fhirVersion, p)).toList();
         List<String> unshared = resolved.stream().filter(p -> !sharedNow.contains(p)).toList();
-        return PostgresPackageCacheManager.expandedBytes(tx, unshared)
+        // Spec 015 FR-015 (research R3): hold the packages so a concurrent delete can't remove them.
+        return lockStoredPackages(tx, resolved, members)
+                .compose(v -> PostgresPackageCacheManager.expandedBytes(tx, unshared))
                 .compose(bytes -> PostgresPackageCacheManager.expandedBytes(tx, sharedNow)
                         .compose(sharedBytes -> admitBuild.apply(bytes,
                                 nzi.fhir.validator.core.validator.HeapBudget.sharedBytes(sharedBytes))))

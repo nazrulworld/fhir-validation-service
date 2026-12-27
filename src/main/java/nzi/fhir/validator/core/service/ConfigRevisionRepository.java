@@ -125,6 +125,30 @@ public final class ConfigRevisionRepository {
     }
 
     /**
+     * The committed configuration row of one version label, read without a lock and also for a FHIR version that is
+     * not enabled (spec 015 FR-004, FR-005); empty when the label has no row.
+     */
+    public static Future<Optional<ConfigRow>> read(SqlClient client, String versionLabel) {
+        return client.preparedQuery(SELECT + " AND l.fhir_version = $2")
+                .execute(Tuple.of(VALIDATOR_ID, versionLabel))
+                .map(rows -> Optional.ofNullable(toConfigRows(rows).get(versionLabel)));
+    }
+
+    /**
+     * Locks the configuration rows of every version label, enabled or not, in label order (call inside a
+     * transaction). A package delete holds them while it checks usage, so no include can add a context that uses the
+     * package meanwhile (spec 015 FR-015, research R3).
+     *
+     * @return version label to row
+     */
+    public static Future<Map<String, ConfigRow>> lockAll(SqlClient tx) {
+        return tx.preparedQuery("SELECT 1 FROM " + TABLE + " WHERE validator_id = $1 ORDER BY fhir_version FOR UPDATE")
+                .execute(Tuple.of(VALIDATOR_ID))
+                .compose(locked -> tx.preparedQuery(SELECT).execute(Tuple.of(VALIDATOR_ID)))
+                .map(ConfigRevisionRepository::toConfigRows);
+    }
+
+    /**
      * Locks and returns the configuration row of {@code version} (call inside a transaction).
      */
     public static Future<ConfigRow> lockForUpdate(SqlClient tx, SupportedFhirVersion version) {

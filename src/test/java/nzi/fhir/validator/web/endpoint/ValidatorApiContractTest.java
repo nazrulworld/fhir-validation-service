@@ -226,4 +226,40 @@ class ValidatorApiContractTest extends BaseTestContainer {
                     ctx.completeNow();
                 })));
     }
+
+    /** Spec 015 US1 (T005): GET /{version}/validator returns the declared shape; R3 is 400, a validator key 403. */
+    @Test
+    @Order(8)
+    void readContexts(VertxTestContext ctx) {
+        AppHarness.asAdmin(app.client().get(app.port(), "localhost", "/R4/validator")).timeout(30_000).send()
+                .compose(r -> {
+                    ctx.verify(() -> {
+                        assertEquals(200, r.statusCode(), r.bodyAsString());
+                        JsonObject body = r.bodyAsJsonObject();
+                        assertDeclaredBySchema(body, "ContextSetResponse", "fhirVersion", "revision", "active", "included", "contexts");
+                        assertEquals("R4", body.getString("fhirVersion"));
+                        assertTrue(body.getBoolean("active"));
+                        assertEquals(body.getJsonArray("included").size(), body.getJsonArray("contexts").size());
+                        for (int i = 0; i < body.getJsonArray("contexts").size(); i++) {
+                            JsonObject entry = body.getJsonArray("contexts").getJsonObject(i);
+                            nzi.fhir.validator.testsupport.ContractAssertions.assertDeclaredAt(entry, "ContextSetResponse",
+                                    java.util.List.of("contexts"), "key", "aliases", "active", "owner", "shareable", "terminology");
+                            assertEquals(body.getJsonArray("included").getString(i), entry.getString("key"));
+                            assertEquals("system", entry.getString("owner"), "the system administrator sees every detail");
+                        }
+                    });
+                    return AppHarness.asAdmin(app.client().get(app.port(), "localhost", "/R3/validator")).timeout(30_000).send();
+                })
+                .compose(r -> {
+                    ctx.verify(() -> {
+                        assertEquals(400, r.statusCode(), r.bodyAsString());
+                        assertTrue(r.getHeader("Content-Type").startsWith("application/problem+json"));
+                    });
+                    return AppHarness.asValidator(app.client().get(app.port(), "localhost", "/R4/validator")).timeout(30_000).send();
+                })
+                .onComplete(ctx.succeeding(r -> ctx.verify(() -> {
+                    assertProblem(r, 403, "forbidden");
+                    ctx.completeNow();
+                })));
+    }
 }

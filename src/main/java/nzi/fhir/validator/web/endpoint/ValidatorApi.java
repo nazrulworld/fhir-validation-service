@@ -65,6 +65,9 @@ public class ValidatorApi {
         // Method: PATCH, Path: "/:version/validator?ig=name#version" (spec 005 sharing and ownership, spec 007 terminology)
         routerBuilder.operation("validatorApiChangeIncludedIg")
                 .handler(this::handleChangeValidatorAccess);
+        // Method: GET, Path: "/:version/validator" (spec 015 US1)
+        routerBuilder.operation("validatorApiGetContexts")
+                .handler(this::handleGetContexts);
     }
 
     /** Changing or removing a stored context: any supported version, also one not served (spec 009 FR-032). */
@@ -197,6 +200,18 @@ public class ValidatorApi {
         AccessChange change = sharing.apply(AccessChange.parse(body), forced);
         ErrorResponder.respond(ctx, igPackageService.changeSnapshotAccess(ApiKeyAuthHandler.caller(ctx), version,
                 values.get(0), change).map(json -> withWarnings(json, forced)));
+    }
+
+    /** {@code GET /{version}/validator}: the committed context set, any supported version (spec 015 US1). */
+    private void handleGetContexts(RoutingContext ctx) {
+        SupportedFhirVersion version;
+        try {
+            version = version(ctx);
+        } catch (ProblemException e) {
+            ErrorResponder.fail(ctx, e);
+            return;
+        }
+        ErrorResponder.respond(ctx, igPackageService.contexts(ApiKeyAuthHandler.caller(ctx), version));
     }
 
     /** Stops pre-building an included IG version (spec 004 FR-024): {@code DELETE /{version}/validator?ig=name#version}. */

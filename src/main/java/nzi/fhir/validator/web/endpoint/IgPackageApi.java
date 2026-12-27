@@ -61,6 +61,13 @@ public class IgPackageApi {
         // Method: PATCH, Path: "/igs/:name/:version" (spec 005: sharing and ownership)
         routerBuilder.operation("igPackageApiChangeAccess")
                 .handler(this::handleChangeAccess);
+        // Method: GET, Path: "/igs" (spec 015 US2)
+        routerBuilder.operation("igPackageApiListIgs")
+                .handler(ctx -> ErrorResponder.respond(ctx, igPackageService.listPackages(ApiKeyAuthHandler.caller(ctx))));
+        // Method: DELETE, Path: "/igs/:name/:version" (spec 015 US3)
+        routerBuilder.operation("igPackageApiDeleteIg")
+                .handler(ctx -> ErrorResponder.respond(ctx, igPackageService.deletePackage(ApiKeyAuthHandler.caller(ctx),
+                        ctx.pathParam("name"), ctx.pathParam("version")), (rc, v) -> rc.response().setStatusCode(204).end()));
     }
 
     private static JsonObject registered(NpmPackage npmPackage, boolean downloaded, java.util.List<String> warnings,

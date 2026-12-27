@@ -258,11 +258,29 @@ public class PostgresPackageCacheManager {
     }
 
     public Future<Void> removePackage(String name, String version) {
-        return pgPool.withTransaction(tx -> tx.preparedQuery("DELETE FROM " + TABLE + " WHERE ig_package_id = $1 AND ig_package_version = $2")
-                        .execute(Tuple.of(name, version))
-                        .compose(rows -> bumpCatalog(tx, name + "#" + version)))
-                .onSuccess(r -> storeListener.accept(name + "#" + version))
+        return pgPool.withTransaction(tx -> deleteInTransaction(tx, name, version))
+                .onSuccess(r -> notifyStored(name + "#" + version))
                 .mapEmpty();
+    }
+
+    /**
+     * Deletes one stored package inside the caller's transaction; when a row was deleted, bumps the catalog revision
+     * and notifies {@code PACKAGE} so every instance drops it on commit (spec 015 FR-017). Call
+     * {@link #notifyStored} after the commit so this instance follows at once.
+     *
+     * @return whether a row was deleted
+     */
+    public static Future<Boolean> deleteInTransaction(SqlClient tx, String name, String version) {
+        return tx.preparedQuery("DELETE FROM " + TABLE + " WHERE ig_package_id = $1 AND ig_package_version = $2")
+                .execute(Tuple.of(name, version))
+                .compose(rows -> rows.rowCount() == 0
+                        ? Future.succeededFuture(false)
+                        : bumpCatalog(tx, name + "#" + version).map(true));
+    }
+
+    /** Tells this instance that {@code key} was stored or removed (refreshes its catalog view at once). */
+    public void notifyStored(String key) {
+        storeListener.accept(key);
     }
 
     public Future<Void> clear() {
