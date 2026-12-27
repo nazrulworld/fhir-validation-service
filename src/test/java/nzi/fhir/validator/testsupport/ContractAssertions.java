@@ -86,9 +86,32 @@ public final class ContractAssertions {
                     ((java.util.Map<String, Object>) root.get("components")).get("schemas");
             java.util.Map<String, Object> definition = (java.util.Map<String, Object>) schemas.get(schema);
             assertNotNull(definition, "openapi.yaml has no schema " + schema);
-            return (java.util.Map<String, Object>) definition.get("properties");
+            return properties(schemas, definition);
         } catch (java.io.IOException e) {
             throw new java.io.UncheckedIOException(e);
         }
+    }
+
+    /** The declared properties of a schema; an {@code allOf} merges the properties of its parts ({@code $ref}s followed). */
+    @SuppressWarnings("unchecked")
+    private static java.util.Map<String, Object> properties(java.util.Map<String, Object> schemas,
+                                                            java.util.Map<String, Object> definition) {
+        Object ref = definition.get("$ref");
+        if (ref instanceof String r) {
+            return properties(schemas, (java.util.Map<String, Object>) schemas.get(r.substring(r.lastIndexOf('/') + 1)));
+        }
+        java.util.Map<String, Object> result = new java.util.LinkedHashMap<>();
+        if (definition.get("properties") instanceof java.util.Map<?, ?> own) {
+            result.putAll((java.util.Map<String, Object>) own);
+        }
+        if (definition.get("allOf") instanceof java.util.List<?> parts) {
+            for (Object part : parts) {
+                java.util.Map<String, Object> merged = properties(schemas, (java.util.Map<String, Object>) part);
+                if (merged != null) {
+                    result.putAll(merged);
+                }
+            }
+        }
+        return result.isEmpty() && !definition.containsKey("properties") && !definition.containsKey("allOf") ? null : result;
     }
 }
