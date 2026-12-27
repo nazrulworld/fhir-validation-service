@@ -185,4 +185,26 @@ class PackageListIT extends BaseTestContainer {
                     ctx.completeNow();
                 })));
     }
+
+    /** Spec 015 T028 (FR-013, edge case "Public mode"): without a key, any unused package can be deleted. */
+    @Test
+    void publicModeDeletesWithoutAKey(Vertx vertx, VertxTestContext ctx) {
+        start(vertx, true)
+                .compose(a -> TestPackages.createOrganisation(services().pool(), "orgx"))
+                .compose(x -> TestPackages.storePackage(services(), TestPackages.profilePackage("pub.other", "1.0.0"))
+                        .compose(v -> TestPackages.setPackageAccess(services().pool(), "pub.other#1.0.0", x, false)))
+                .compose(v -> TestPackages.includePackage(services(), TestPackages.profilePackage("pub.used", "1.0.0"),
+                        "pub.used", "1.0.0"))
+                .compose(v -> app.client().delete(app.port(), "localhost", "/igs/pub.other/1.0.0").timeout(30_000).send())
+                .compose(r -> {
+                    ctx.verify(() -> assertEquals(204, r.statusCode(), r.bodyAsString()));
+                    return app.client().delete(app.port(), "localhost", "/igs/pub.used/1.0.0").timeout(30_000).send();
+                })
+                .onComplete(ctx.succeeding(r -> ctx.verify(() -> {
+                    nzi.fhir.validator.testsupport.ContractAssertions.assertProblem(r, 409, "package-in-use");
+                    assertEquals(new JsonArray().add(new JsonObject().put("fhirVersion", "R4").put("context", "pub.used#1.0.0")),
+                            r.bodyAsJsonObject().getJsonArray("usedBy"));
+                    ctx.completeNow();
+                })));
+    }
 }
