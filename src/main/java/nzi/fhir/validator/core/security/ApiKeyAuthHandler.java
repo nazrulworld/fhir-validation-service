@@ -107,7 +107,7 @@ public class ApiKeyAuthHandler {
     }
 
     private static final java.util.regex.Pattern ADMIN_PATHS =
-            java.util.regex.Pattern.compile("^/(igs/(upload|register)|igs/[^/]+/[^/]+|[^/]+/validator)/?$");
+            java.util.regex.Pattern.compile("^/(igs|igs/(upload|register)|igs/[^/]+/[^/]+|[^/]+/validator)/?$");
     /** Validation and the package reads: VALIDATE or ADMIN with a key. */
     private static final java.util.regex.Pattern VALIDATE_PATHS =
             java.util.regex.Pattern.compile("^/([^/]+/validate|igs/[^/]+/[^/]+/(dependencies|conformance))/?$");
@@ -132,8 +132,8 @@ public class ApiKeyAuthHandler {
 
     /**
      * Whether the request is an administrative operation: one that changes IGs or validator configuration. Every
-     * method on an administrative path counts (POST, PATCH and DELETE {@code /{version}/validator};
-     * POST upload/register; PATCH {@code /igs/{name}/{version}}), except
+     * method on an administrative path counts (GET, POST, PATCH and DELETE {@code /{version}/validator}; GET
+     * {@code /igs}; POST upload/register; PATCH and DELETE {@code /igs/{name}/{version}}), except
      * {@code OPTIONS} (CORS preflight), so a new method on these paths can never fall through unauthenticated.
      */
     public static boolean isAdministrative(RoutingContext ctx) {

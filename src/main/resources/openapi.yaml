@@ -4,7 +4,7 @@ info:
   description: >-
     A Vert.x-based FHIR validation service with PostgreSQL. Every error response is an RFC 9457 problem document
     (application/problem+json). Every response carries an X-Request-Id header.
-  version: 1.0.0
+  version: 1.1.0
 
 servers:
   - url: http://localhost:8880
@@ -300,6 +300,40 @@ paths:
           $ref: '#/components/responses/Problem'
 
   /{version}/validator:
+    get:
+      operationId: validatorApiGetContexts
+      security:
+        - apiKey: []
+      summary: Read the validator contexts included for a FHIR version
+      description: >-
+        Administrative. Returns the committed configuration from shared storage (not this instance's applied state),
+        so every instance answers the same. `included` is the same list the include and exclude responses return;
+        `contexts` has one entry per key, in the same order. Keys are not filtered by organisation; an entry carries
+        owner, shareable and terminology only when the caller may use that context (or is the system organisation). Works for any supported
+        FHIR version, also one not enabled on this deployment (then `active` is false). 400 for an unsupported version.
+      parameters:
+        - name: version
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/FhirVersion'
+      responses:
+        '200':
+          description: Included contexts
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ContextSetResponse'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
     post:
       operationId: validatorApiIncludeIg
       security:
@@ -542,6 +576,34 @@ paths:
         '503':
           $ref: '#/components/responses/Problem'
 
+  /igs:
+    get:
+      operationId: igPackageApiListIgs
+      security:
+        - apiKey: []
+      summary: List the stored IG packages
+      description: >-
+        Administrative: requires an ADMIN key from the admin networks (FV_AUTH_ADMIN_CIDRS). Lists the packages the
+        caller's organisation owns plus every shareable package; the system organisation sees every stored package
+        (also every caller in public mode, where administrative operations run as the system administrator). Ordered by
+        name, then version in version order (1.9.0 before 1.10.0, a pre-release before its release, non-SemVer labels
+        first in text order; text order as tie-break). Read from shared storage, so every instance gives the same answer.
+      responses:
+        '200':
+          description: Stored packages
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IgPackageList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+
   /igs/upload:
     post:
       operationId: igPackageApiUploadIg
@@ -723,6 +785,53 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/PackageNotFound'
+        '500':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+
+    delete:
+      operationId: igPackageApiDeleteIg
+      security:
+        - apiKey: []
+      summary: Delete a stored IG package that no validator context uses
+      description: >-
+        Administrative. Deletes exactly name#version; its dependencies and other versions stay stored. Refused with 409
+        package-in-use while any validator context of any FHIR version (any owner, active or inactive) includes it,
+        has it as one of its two IGs, or has it among its resolved dependencies; extension `usedBy` lists those
+        contexts. There is no force option. 404 package-not-found when it is not stored, or when the caller's
+        organisation neither owns it nor is the system organisation. 400 invalid-request for `latest` or a version
+        series. The check and the delete are atomic with respect to includes. Every instance stops using the package
+        within the propagation window.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: version
+          in: path
+          required: true
+          description: An exact version; no `latest` and no series such as `1.2.x`.
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Package deleted
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PackageNotFound'
+        '409':
+          description: package-in-use; `usedBy` names every context that uses the package
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/PackageInUseProblem'
         '500':
           $ref: '#/components/responses/Problem'
         '503':
@@ -1248,6 +1357,95 @@ components:
           type: array
           items:
             type: string
+
+    IgPackageList:
+      type: object
+      required: [packages]
+      properties:
+        packages:
+          type: array
+          items:
+            type: object
+            required: [name, version, source, size, owner, shareable]
+            properties:
+              name:
+                type: string
+              version:
+                type: string
+              source:
+                type: string
+                enum: [downloaded, uploaded, unknown]
+                description: downloaded = from a package registry or an approved URL; unknown = origin not recorded
+              size:
+                type: integer
+                format: int64
+                description: Size of the stored archive in bytes
+              owner:
+                type: string
+                description: Short name of the owning organisation
+              shareable:
+                type: boolean
+
+    PackageInUseProblem:
+      allOf:
+        - $ref: '#/components/schemas/Problem'
+        - type: object
+          properties:
+            usedBy:
+              type: array
+              description: Sorted by fhirVersion, then context
+              items:
+                type: object
+                required: [fhirVersion, context]
+                properties:
+                  fhirVersion:
+                    type: string
+                  context:
+                    type: string
+                    description: The context key, name#version or A#a|B#b
+
+    ContextSetResponse:
+      type: object
+      required: [fhirVersion, revision, active, included, contexts]
+      properties:
+        fhirVersion:
+          type: string
+        revision:
+          type: integer
+          format: int64
+        active:
+          type: boolean
+          description: False when this FHIR version is not enabled on this deployment (FV_ENABLED_FHIR_VERSIONS)
+        included:
+          type: array
+          items:
+            type: string
+        contexts:
+          type: array
+          items:
+            type: object
+            required: [key, aliases, active]
+            description: >-
+              owner, shareable and terminology are present only when the caller may use the context, or is the
+              system organisation
+            properties:
+              key:
+                type: string
+              owner:
+                type: string
+              shareable:
+                type: boolean
+              aliases:
+                type: array
+                items:
+                  type: string
+              terminology:
+                $ref: '#/components/schemas/TerminologySettings'
+              active:
+                type: boolean
+              inactiveReason:
+                type: string
+                enum: [fhir-version-disabled]
 
     ExcludeResponse:
       type: object

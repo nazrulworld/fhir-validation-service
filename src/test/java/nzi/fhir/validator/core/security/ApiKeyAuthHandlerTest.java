@@ -479,4 +479,56 @@ class ApiKeyAuthHandlerTest {
             }));
         });
     }
+
+    private static boolean administrative(io.vertx.core.http.HttpMethod method, String path) {
+        io.vertx.ext.web.RoutingContext rc = mock(io.vertx.ext.web.RoutingContext.class);
+        io.vertx.core.http.HttpServerRequest request = mock(io.vertx.core.http.HttpServerRequest.class);
+        when(rc.request()).thenReturn(request);
+        when(request.method()).thenReturn(method);
+        when(rc.normalizedPath()).thenReturn(path);
+        return ApiKeyAuthHandler.isAdministrative(rc);
+    }
+
+    /** Spec 015 FR-001: listing packages, reading a context and deleting a package are administrative. */
+    @Test
+    void packageAdminOperationsAreAdministrative() {
+        io.vertx.core.http.HttpMethod get = io.vertx.core.http.HttpMethod.GET;
+        assertTrue(administrative(get, "/igs"));
+        assertTrue(administrative(get, "/igs/"));
+        assertTrue(administrative(get, "/R4/validator"));
+        assertTrue(administrative(io.vertx.core.http.HttpMethod.DELETE, "/igs/a/1.0.0"));
+        assertFalse(administrative(get, "/igs/a/1.0.0/dependencies"));
+        assertFalse(administrative(io.vertx.core.http.HttpMethod.OPTIONS, "/igs"));
+        assertFalse(administrative(get, "/igsx"));
+    }
+
+    /** Spec 015 FR-001: GET /igs needs an ADMIN key: none → 401, a VALIDATE key → 403, outside admin networks → 403. */
+    @Test
+    void listingPackagesNeedsAnAdminKeyFromTheAdminNetworks(Vertx vertx, VertxTestContext ctx) {
+        String validateKey = "acme-key-0123456789abcdefghijklmnopqrstu";
+        String adminKey = "acme-adm-0123456789abcdefghijklmnopqrstu";
+        java.util.UUID org = java.util.UUID.randomUUID();
+        ApiKeyRepository repository = mock(ApiKeyRepository.class);
+        when(repository.findActive(anyString())).thenReturn(Future.succeededFuture(Optional.empty()));
+        when(repository.findActive(validateKey)).thenReturn(Future.succeededFuture(Optional.of(
+                new ApiKeyRepository.KeyInfo(java.util.UUID.randomUUID(), "acme-key", ApiKeyRepository.Role.VALIDATE, org, "acme", true, null))));
+        when(repository.findActive(adminKey)).thenReturn(Future.succeededFuture(Optional.of(
+                new ApiKeyRepository.KeyInfo(java.util.UUID.randomUUID(), "acme-adm", ApiKeyRepository.Role.ADMIN, org, "acme", true, null))));
+        ApiKeyAuthHandler open = new ApiKeyAuthHandler(repository, 60_000, CidrList.EMPTY, MAX_CACHED);
+        ApiKeyAuthHandler fenced = new ApiKeyAuthHandler(repository, 60_000, CidrList.parse("10.0.0.0/8"), MAX_CACHED);
+        Future.all(echoServer(vertx, open), echoServer(vertx, fenced)).compose(servers -> {
+            WebClient c = WebClient.create(vertx);
+            int port = servers.<io.vertx.core.http.HttpServer>resultAt(0).actualPort();
+            int fencedPort = servers.<io.vertx.core.http.HttpServer>resultAt(1).actualPort();
+            return Future.all(List.of(
+                    c.get(port, "localhost", "/igs").send(),
+                    c.get(port, "localhost", "/igs").putHeader("Authorization", "Bearer " + validateKey).send(),
+                    c.get(port, "localhost", "/igs").putHeader("Authorization", "Bearer " + adminKey).send(),
+                    c.get(fencedPort, "localhost", "/igs").putHeader("Authorization", "Bearer " + adminKey).send()));
+        }).onComplete(ctx.succeeding(cf -> ctx.verify(() -> {
+            List<Integer> statuses = cf.<HttpResponse<Buffer>>list().stream().map(HttpResponse::statusCode).toList();
+            assertEquals(List.of(401, 403, 200, 403), statuses);
+            ctx.completeNow();
+        })));
+    }
 }

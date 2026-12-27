@@ -404,7 +404,9 @@ class ApiKeyAuthIT extends BaseTestContainer {
         }
         java.util.Set<String> keyed = java.util.Set.of("validationApiValidate", "igPackageApiGetDependenciesGraph",
                 "igPackageApiGenerateConformanceReport", "validatorApiIncludeIg", "validatorApiExcludeIg",
-                "validatorApiChangeIncludedIg", "igPackageApiUploadIg", "igPackageApiRegisterIg", "igPackageApiChangeAccess");
+                "validatorApiChangeIncludedIg", "igPackageApiUploadIg", "igPackageApiRegisterIg", "igPackageApiChangeAccess",
+                // Spec 015: listing and deleting packages, reading a FHIR version's contexts.
+                "igPackageApiListIgs", "igPackageApiDeleteIg", "validatorApiGetContexts");
         java.util.Set<String> seen = new java.util.HashSet<>();
         java.util.Map<String, Object> paths = (java.util.Map<String, Object>) root.get("paths");
         for (Object path : paths.values()) {

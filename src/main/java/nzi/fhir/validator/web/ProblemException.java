@@ -196,6 +196,21 @@ public class ProblemException extends RuntimeException {
                 + "context");
     }
 
+    /** Spec 015 FR-014: a package delete refused while validator contexts use the package. */
+    public static final String TYPE_PACKAGE_IN_USE = "package-in-use";
+
+    /**
+     * A stored package that validator contexts still use, directly, as one IG of a two-IG context or as a resolved
+     * dependency (spec 015 FR-014).
+     *
+     * @param usedBy {@code {fhirVersion, context}} per using context, sorted by FHIR version, then context key
+     */
+    public static ProblemException packageInUse(String key, java.util.List<io.vertx.core.json.JsonObject> usedBy) {
+        return new ProblemException(409, TYPE_PACKAGE_IN_USE, "IG package " + key + " is used by " + usedBy.size()
+                + " validator context(s); exclude them first")
+                .withExtension("usedBy", new io.vertx.core.json.JsonArray(java.util.List.copyOf(usedBy)));
+    }
+
     /** Upload or download of a {@code name#version} another organisation stored (spec 005 FR-017, research R7). */
     public static ProblemException conflictOwnedElsewhere(String key) {
         return new ProblemException(409, TYPE_CONFLICT, "IG package " + key + " is already stored by another organisation");

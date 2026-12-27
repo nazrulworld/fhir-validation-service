@@ -6,6 +6,24 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-27
+
+### Added
+
+- `GET /igs` lists the stored IG packages with `source` (`downloaded`, `uploaded` or `unknown`), `size`, `owner` and
+  `shareable`: the caller's own packages plus every shareable one; the system organisation sees all (issue #116).
+- `GET /{version}/validator` returns the committed contexts of a FHIR version: `included` (the list include and exclude
+  return), `revision`, `active` and per-context `aliases`, `active` and, for contexts the caller may use, `owner`,
+  `shareable` and `terminology`. It reads the database, so every instance answers the same.
+- `DELETE /igs/{name}/{version}` deletes a stored package (204). While any context of any FHIR version uses it, as an
+  IG or as a resolved dependency, it answers 409 with the new problem type `package-in-use`, whose `usedBy` lists the
+  contexts. An organisation may delete only its own packages.
+
+### Changed
+
+- An include that races a delete of one of its packages is now answered 404 `package-not-found` or 424
+  `dependency-not-found` instead of committing a context whose package is gone.
+
 ### Fixed
 
 - The Compose setup runs PostgreSQL 18 and mounts its volume at `/var/lib/postgresql`, the layout PostgreSQL 18 images

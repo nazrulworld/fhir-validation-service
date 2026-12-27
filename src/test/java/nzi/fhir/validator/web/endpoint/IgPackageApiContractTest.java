@@ -360,4 +360,107 @@ class IgPackageApiContractTest extends BaseTestContainer {
                     ctx.completeNow();
                 })));
     }
+
+    private Future<io.vertx.ext.web.client.HttpResponse<Buffer>> adminGet(String path) {
+        return AppHarness.asAdmin(app.client().get(app.port(), "localhost", path)).timeout(30_000).send();
+    }
+
+    private Future<io.vertx.ext.web.client.HttpResponse<Buffer>> adminDelete(String path) {
+        return AppHarness.asAdmin(app.client().delete(app.port(), "localhost", path)).timeout(30_000).send();
+    }
+
+    /** Spec 015 US2 (T010): GET /igs returns the declared shape; a validator key is 403. */
+    @Test
+    void listPackages(VertxTestContext ctx) {
+        nzi.fhir.validator.testsupport.TestPackages.storePackage(app.bootstrap().services(),
+                        nzi.fhir.validator.testsupport.TestPackages.profilePackage("contract.list", "1.0.0"))
+                .compose(v -> adminGet("/igs"))
+                .compose(r -> {
+                    ctx.verify(() -> {
+                        assertEquals(200, r.statusCode(), r.bodyAsString());
+                        JsonObject body = r.bodyAsJsonObject();
+                        nzi.fhir.validator.testsupport.ContractAssertions.assertDeclaredBySchema(body, "IgPackageList", "packages");
+                        JsonObject entry = body.getJsonArray("packages").stream().map(JsonObject.class::cast)
+                                .filter(e -> e.getString("name").equals("contract.list")).findFirst().orElseThrow();
+                        nzi.fhir.validator.testsupport.ContractAssertions.assertDeclaredAt(entry, "IgPackageList",
+                                java.util.List.of("packages"), "name", "version", "source", "size", "owner", "shareable");
+                        assertEquals("1.0.0", entry.getString("version"));
+                        assertEquals("uploaded", entry.getString("source"), "registerIg stores with source UPLOAD by default");
+                        assertTrue(entry.getLong("size") > 0);
+                        assertEquals("system", entry.getString("owner"));
+                    });
+                    return AppHarness.asValidator(app.client().get(app.port(), "localhost", "/igs")).timeout(30_000).send();
+                })
+                .onComplete(ctx.succeeding(r -> ctx.verify(() -> {
+                    assertProblem(r, 403, "forbidden");
+                    ctx.completeNow();
+                })));
+    }
+
+    /** Spec 015 US3 (T014): 409 package-in-use with usedBy, 204 without a body, 404, and 400 for latest or a series. */
+    @Test
+    void deletePackage(VertxTestContext ctx) {
+        nzi.fhir.validator.ServiceRegistry services = app.bootstrap().services();
+        nzi.fhir.validator.testsupport.TestPackages.includePackage(services,
+                        nzi.fhir.validator.testsupport.TestPackages.profilePackage("contract.delete", "1.0.0"),
+                        "contract.delete", "1.0.0")
+                .compose(v -> adminDelete("/igs/contract.delete/1.0.0"))
+                .compose(r -> {
+                    ctx.verify(() -> {
+                        JsonObject body = assertProblem(r, 409, "package-in-use");
+                        nzi.fhir.validator.testsupport.ContractAssertions.assertDeclaredBySchema(body, "PackageInUseProblem", "usedBy");
+                        assertEquals(new io.vertx.core.json.JsonArray().add(new JsonObject().put("fhirVersion", "R4")
+                                .put("context", "contract.delete#1.0.0")), body.getJsonArray("usedBy"));
+                    });
+                    return AppHarness.asAdmin(app.client().delete(app.port(), "localhost", "/R4/validator?ig=contract.delete%231.0.0"))
+                            .timeout(30_000).send();
+                })
+                .compose(r -> {
+                    ctx.verify(() -> assertEquals(200, r.statusCode(), r.bodyAsString()));
+                    return adminDelete("/igs/contract.delete/1.0.0");
+                })
+                .compose(r -> {
+                    ctx.verify(() -> {
+                        assertEquals(204, r.statusCode(), r.bodyAsString());
+                        assertNull(r.body(), "204 has no body");
+                    });
+                    return adminDelete("/igs/contract.delete/1.0.0");
+                })
+                .compose(r -> {
+                    ctx.verify(() -> assertProblem(r, 404, "package-not-found"));
+                    return adminDelete("/igs/contract.delete/latest");
+                })
+                .compose(r -> {
+                    ctx.verify(() -> assertProblem(r, 400, "invalid-request"));
+                    return adminDelete("/igs/contract.delete/1.2.x");
+                })
+                .onComplete(ctx.succeeding(r -> ctx.verify(() -> {
+                    assertProblem(r, 400, "invalid-request");
+                    ctx.completeNow();
+                })));
+    }
+
+    /** Spec 015 T015 (k), (l): an encoded version is found; the delete is logged with package, organisation, request id. */
+    @Test
+    void deleteDecodesThePathAndIsLogged(VertxTestContext ctx) {
+        nzi.fhir.validator.testsupport.LogCapture logs = nzi.fhir.validator.testsupport.LogCapture.start();
+        TestPackages.storePackage(app.bootstrap().services(), TestPackages.profilePackage("contract.enc", "1.0.0+build.1"))
+                .compose(v -> adminDelete("/igs/contract.enc/1.0.0%2Bbuild.1"))
+                .onComplete(ar -> {
+                    logs.close();
+                    ctx.verify(() -> {
+                        assertTrue(ar.succeeded(), String.valueOf(ar.cause()));
+                        assertEquals(204, ar.result().statusCode(), ar.result().bodyAsString());
+                        List<nzi.fhir.validator.testsupport.LogCapture.Captured> deleted = logs
+                                .from(nzi.fhir.validator.core.service.IgPackageService.class.getName()).stream()
+                                .filter(e -> e.message().contains("Deleted package contract.enc#1.0.0+build.1"))
+                                // LogCapture sees an event once per logger it is attached to (root and nzi.fhir.validator).
+                                .distinct().toList();
+                        assertEquals(1, deleted.size(), "one log line per delete");
+                        assertTrue(deleted.get(0).message().contains("system"), deleted.get(0).message());
+                        assertEquals(ar.result().getHeader("X-Request-Id"), deleted.get(0).requestId());
+                    });
+                    ctx.completeNow();
+                });
+    }
 }
