@@ -28,7 +28,7 @@ reference pages for configuration, the OpenAPI definition, the changelog and loa
   - Docker with Compose v2 (published container image, [option A](#option-a-docker-compose-with-the-published-image)), or
   - Java 17 or later and your own PostgreSQL ([option C](#option-c-jar-with-your-own-postgresql)), or
   - Java 17 and Maven, to build and develop
-- PostgreSQL 16 (provided by the Compose setup)
+- PostgreSQL 18 (provided by the Compose setup)
 - Up to 4 GB of memory per instance (the default container limit; the JVM takes 75% as heap). Warmed core-only
   validators for four FHIR versions take about 0.9 GB of heap. Every IG in use has its own validator context (the IG
   plus its dependencies): one per included IG (nothing is built on demand). A build
@@ -95,13 +95,13 @@ name: fhir
 
 services:
   postgres:
-    image: postgres:16.8-alpine
+    image: postgres:18.7-alpine
     environment:
       POSTGRES_DB: fhir_validator
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${PG_PASSWORD:?set PG_PASSWORD in .env}
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d fhir_validator"]
       interval: 5s

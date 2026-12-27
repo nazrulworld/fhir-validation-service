@@ -6,6 +6,11 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- The Compose setup runs PostgreSQL 18 and mounts its volume at `/var/lib/postgresql`, the layout PostgreSQL 18 images
+  require; with the old `/var/lib/postgresql/data` mount the database container refused to start.
+
 ## [1.0.0] - 2026-11-24
 
 First release. Version numbering starts here: earlier development builds are not supported. The database schema is
