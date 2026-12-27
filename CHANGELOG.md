@@ -6,6 +6,8 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-27
+
 ### Added
 
 - `GET /igs` lists the stored IG packages with `source` (`downloaded`, `uploaded` or `unknown`), `size`, `owner` and
