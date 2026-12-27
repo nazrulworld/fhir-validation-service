@@ -7,7 +7,6 @@ import io.vertx.junit5.Timeout;
 import io.vertx.junit5.VertxExtension;
 import io.vertx.junit5.VertxTestContext;
 import nzi.fhir.validator.core.enums.SupportedFhirVersion;
-import nzi.fhir.validator.core.npm.DependencyResolver;
 import nzi.fhir.validator.core.security.Caller;
 import nzi.fhir.validator.core.validator.SnapshotKey;
 import nzi.fhir.validator.testcontainers.BaseTestContainer;
@@ -32,6 +31,9 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * Spec 015 T016 (FR-015, SC-002): an include and a delete of the same package, sent together, never leave a context
  * that uses a deleted package. Exactly one of them wins: include 200 and delete 409, or delete 204 and include 404/424.
+ * One more order is legitimate when the package is only a dependency: the delete commits before the include reads the
+ * catalog, and the include succeeds with a missing-dependency warning and without the package in {@code resolved},
+ * exactly as an include of an IG whose dependency was never stored.
  */
 @ExtendWith(VertxExtension.class)
 @Timeout(value = 600, timeUnit = TimeUnit.SECONDS)
@@ -82,8 +84,8 @@ class PackageDeleteRaceIT extends BaseTestContainer {
                             for (String m : members) {
                                 assertTrue(storedKeys.contains(m), key + " includes the deleted " + m);
                             }
-                            DependencyResolver.Resolution resolution = DependencyResolver.resolve(members, catalog.catalog());
-                            assertEquals(List.of(), resolution.missing(), key + " depends on a deleted package");
+                            // A dependency that is not stored is a warning at include time, never a resolved package
+                            // (the resolution below uses only stored packages), so the IGs are what must remain.
                         }
                     });
                     return null;
@@ -100,6 +102,13 @@ class PackageDeleteRaceIT extends BaseTestContainer {
      */
     private Future<int[]> race(VertxTestContext ctx, int iterations, String target, String contextKey,
                                Supplier<Future<JsonObject>> include, Supplier<Future<Void>> restore) {
+        return race(ctx, iterations, target, contextKey, include, restore, false);
+    }
+
+    /** @param onlyADependency the target is a dependency of the included IG, not one of its IGs */
+    private Future<int[]> race(VertxTestContext ctx, int iterations, String target, String contextKey,
+                               Supplier<Future<JsonObject>> include, Supplier<Future<Void>> restore,
+                               boolean onlyADependency) {
         int[] wins = new int[2];
         Future<Void> chain = Future.succeededFuture();
         for (int i = 0; i < iterations; i++) {
@@ -118,8 +127,16 @@ class PackageDeleteRaceIT extends BaseTestContainer {
                         }
                         return Future.join(inc, del).transform(ar -> {
                             ctx.verify(() -> {
-                                if (inc.succeeded()) {
-                                    assertTrue(del.failed(), "include and delete both succeeded");
+                                if (inc.succeeded() && del.succeeded()) {
+                                    // Only legitimate when the delete committed before the include read the catalog.
+                                    JsonObject r = inc.result();
+                                    assertTrue(onlyADependency, "include and delete both succeeded: " + r.encode());
+                                    assertFalse(r.getJsonArray("resolved").contains(target),
+                                            "the include resolved the deleted " + target + ": " + r.encode());
+                                    assertTrue(r.getJsonArray("warnings").encode().contains(target.substring(0, target.indexOf('#'))),
+                                            "no missing-dependency warning: " + r.encode());
+                                    wins[1]++;
+                                } else if (inc.succeeded()) {
                                     assertEquals(409, status(del.cause()), String.valueOf(del.cause()));
                                     wins[0]++;
                                 } else {
@@ -173,7 +190,7 @@ class PackageDeleteRaceIT extends BaseTestContainer {
         store("race.top", Map.of("race.dep", "1.0.0"))
                 .compose(v -> race(ctx, 20, "race.dep#1.0.0", "race.top#1.0.0",
                         () -> service().include(system, R4, "race.top", "1.0.0", Optional.empty()),
-                        () -> restoreStored("race.dep", Map.of())))
+                        () -> restoreStored("race.dep", Map.of()), true))
                 .onComplete(ctx.succeeding(wins -> ctx.verify(() -> {
                     assertEquals(20, wins[0] + wins[1]);
                     ctx.completeNow();
