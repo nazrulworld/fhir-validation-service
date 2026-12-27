@@ -408,6 +408,12 @@ curl -H "$AUTH" -H 'Content-Type: application/json' \
 
 # Stop pre-building it (the package stays stored; ?ig= naming it is refused with 400 until it is included again)
 curl -H "$AUTH" -X DELETE 'http://127.0.0.1:8880/R4/validator?ig=hl7.fhir.dk.core%233.4.0'
+
+# Read back what is stored and what each FHIR version includes
+curl -H "$AUTH" http://127.0.0.1:8880/igs           # name, version, source, size, owner, shareable
+curl -H "$AUTH" http://127.0.0.1:8880/R4/validator  # included, revision, active, contexts
+# Delete a stored package; 409 package-in-use (with usedBy) while any context still uses it, also as a dependency
+curl -H "$AUTH" -X DELETE http://127.0.0.1:8880/igs/hl7.fhir.dk.core/3.4.0
 ```
 
 A request validates against the IG it names, its dependencies and the core specification; no other stored or included

@@ -127,6 +127,23 @@ The service stops (exit 1) instead of running half-configured when:
 The `db` sink buffers records for up to `FV_USAGE_FLUSH_MS` (1 s by default). A graceful stop (SIGTERM) writes them
 before exiting; a hard kill (SIGKILL, `docker rm -f`, an OOM kill) loses at most that last interval.
 
+## Removing IG packages
+
+Stored packages stay until they are deleted. To remove one (`DELETE /igs/{name}/{version}`, ADMIN key):
+
+1. `GET /igs` lists the stored packages with their `source`, `size` in bytes, `owner` and `shareable`.
+2. Try the delete. While any validator context still uses the package it answers 409 `package-in-use`, and `usedBy`
+   lists each `{fhirVersion, context}`. A context uses a package when it includes it, has it as one of its two IGs, or
+   has it among its resolved dependencies; contexts of FHIR versions that are not enabled count too.
+3. Exclude those contexts (`DELETE /{version}/validator?ig=...`); `GET /{version}/validator` shows what each FHIR
+   version still includes.
+4. Delete again: 204. Only that `name#version` goes; its dependencies and other versions stay. Every instance drops it
+   at once on the change notification, at the latest after one configuration poll (`FV_CONFIG_POLL_INTERVAL_MS`).
+
+There is no force option. An organisation may delete only its own packages (the system organisation any); another
+organisation's package answers 404, as if it were not stored. Each delete is logged at INFO with the package, the
+organisation and the request id.
+
 ## Usage retention
 
 With `FV_USAGE_SINK=db`, every authorised validation adds one row (about 250 bytes) to
