@@ -228,7 +228,9 @@ class AclDisabledIT extends BaseTestContainer {
                 .compose(v -> Future.all(List.of(validate("?ig=acl.private%231.0.0", null), validate("?ig=acl.shared%231.0.0", null),
                         app.client().get(app.port(), "localhost", "/igs/acme.secret/1.0.0/dependencies").send(),
                         app.client().get(app.port(), "localhost", "/igs/acme.secret/1.0.0/conformance").send(),
-                        app.client().get(app.port(), "localhost", "/igs/acl.shared/1.0.0/dependencies").send())))
+                        app.client().get(app.port(), "localhost", "/igs/acl.shared/1.0.0/dependencies").send(),
+                        app.client().get(app.port(), "localhost", "/igs/acme.secret/1.0.0/profiles").send(),
+                        app.client().get(app.port(), "localhost", "/igs/acl.shared/1.0.0/profiles").send())))
                 .onComplete(ctx.succeeding(cf -> ctx.verify(() -> {
                     assertProblem(cf.resultAt(0), 404, "package-not-found");
                     assertEquals(200, cf.<HttpResponse<Buffer>>resultAt(1).statusCode(), cf.<HttpResponse<Buffer>>resultAt(1).bodyAsString());
@@ -237,6 +239,9 @@ class AclDisabledIT extends BaseTestContainer {
                     assertProblem(cf.resultAt(2), 404, "package-not-found");
                     assertProblem(cf.resultAt(3), 404, "package-not-found");
                     assertEquals(200, cf.<HttpResponse<Buffer>>resultAt(4).statusCode());
+                    // Spec 016 US2-4: /profiles is a package read too, so it runs as the trial validator.
+                    assertProblem(cf.resultAt(5), 404, "package-not-found");
+                    assertEquals(200, cf.<HttpResponse<Buffer>>resultAt(6).statusCode(), cf.<HttpResponse<Buffer>>resultAt(6).bodyAsString());
                     ctx.completeNow();
                 })));
     }

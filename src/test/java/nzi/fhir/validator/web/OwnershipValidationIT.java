@@ -265,7 +265,11 @@ class OwnershipValidationIT extends BaseTestContainer {
     void readEndpointsHidePrivatePackages(VertxTestContext ctx) {
         Future.all(List.of(get("/igs/own.a/1.0.0/dependencies", keyB), get("/igs/own.a/1.0.0/conformance", keyB),
                         get("/igs/own.a/1.0.0/dependencies", null), get("/igs/own.a/1.0.0/dependencies", keyA),
-                        get("/igs/own.a/1.0.0/conformance", keyA), get("/igs/none/1.0.0/dependencies", keyB)))
+                        get("/igs/own.a/1.0.0/conformance", keyA), get("/igs/none/1.0.0/dependencies", keyB),
+                        // Spec 016 US2: /profiles answers exactly as /dependencies for each caller.
+                        get("/igs/own.a/1.0.0/profiles", keyB), get("/igs/own.a/1.0.0/profiles", null),
+                        get("/igs/own.a/1.0.0/profiles", keyA), get("/igs/own.p/1.0.0/profiles", keyB),
+                        get("/igs/none/1.0.0/profiles", keyB)))
                 .onComplete(ctx.succeeding(cf -> ctx.verify(() -> {
                     assertProblem(cf.resultAt(0), 404, "package-not-found");
                     assertProblem(cf.resultAt(1), 404, "package-not-found");
@@ -273,6 +277,13 @@ class OwnershipValidationIT extends BaseTestContainer {
                     assertEquals(200, ((HttpResponse<?>) cf.resultAt(3)).statusCode());
                     assertEquals(200, ((HttpResponse<?>) cf.resultAt(4)).statusCode());
                     assertEquals(normalised(cf.resultAt(5), "none#1.0.0"), normalised(cf.resultAt(0), "own.a#1.0.0"));
+                    // Another organisation's private package: the same answer as a package that isn't stored.
+                    assertProblem(cf.resultAt(6), 404, "package-not-found");
+                    assertEquals(normalised(cf.resultAt(10), "none#1.0.0"), normalised(cf.resultAt(6), "own.a#1.0.0"));
+                    // No key: whatever /dependencies answers without one.
+                    assertEquals(((HttpResponse<?>) cf.resultAt(2)).statusCode(), ((HttpResponse<?>) cf.resultAt(7)).statusCode());
+                    assertEquals(200, ((HttpResponse<?>) cf.resultAt(8)).statusCode(), "the owner reads its own package");
+                    assertEquals(200, ((HttpResponse<?>) cf.resultAt(9)).statusCode(), "a shareable package is readable");
                     ctx.completeNow();
                 })));
     }

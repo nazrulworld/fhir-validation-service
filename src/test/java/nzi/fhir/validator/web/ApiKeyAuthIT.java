@@ -128,7 +128,8 @@ class ApiKeyAuthIT extends BaseTestContainer {
                 .compose(adminExclude -> {
                     ctx.verify(() -> assertEquals(200, adminExclude.statusCode(), adminExclude.bodyAsString()));
                     return Future.all(validate(null), req("GET", "/igs/none/1.0.0/dependencies", null).send(),
-                            req("GET", "/igs/none/1.0.0/conformance", null).send());
+                            req("GET", "/igs/none/1.0.0/conformance", null).send(),
+                            req("GET", "/igs/none/1.0.0/profiles", null).send());
                 })
                 .compose(anonymous -> {
                     ctx.verify(() -> anonymous.<HttpResponse<Buffer>>list().forEach(r -> {
@@ -202,7 +203,8 @@ class ApiKeyAuthIT extends BaseTestContainer {
                 .compose(v -> Future.all(validate(validateKey.get()),
                         req("POST", "/R4/validator", adminKey.get()).sendJsonObject(new JsonObject().put("igPackageId", "x")),
                         // The package read endpoints are authorised paths too (openapi.yaml declares the 403).
-                        req("GET", "/igs/none/1.0.0/dependencies", validateKey.get()).send()))
+                        req("GET", "/igs/none/1.0.0/dependencies", validateKey.get()).send(),
+                        req("GET", "/igs/none/1.0.0/profiles", validateKey.get()).send()))
                 .compose(refused -> {
                     ctx.verify(() -> refused.<HttpResponse<Buffer>>list().forEach(r -> {
                         assertProblem(r, 403, "forbidden");
@@ -406,7 +408,9 @@ class ApiKeyAuthIT extends BaseTestContainer {
                 "igPackageApiGenerateConformanceReport", "validatorApiIncludeIg", "validatorApiExcludeIg",
                 "validatorApiChangeIncludedIg", "igPackageApiUploadIg", "igPackageApiRegisterIg", "igPackageApiChangeAccess",
                 // Spec 015: listing and deleting packages, reading a FHIR version's contexts.
-                "igPackageApiListIgs", "igPackageApiDeleteIg", "validatorApiGetContexts");
+                "igPackageApiListIgs", "igPackageApiDeleteIg", "validatorApiGetContexts",
+                // Spec 016: the profiles of a stored package.
+                "igPackageApiListProfiles");
         java.util.Set<String> seen = new java.util.HashSet<>();
         java.util.Map<String, Object> paths = (java.util.Map<String, Object>) root.get("paths");
         for (Object path : paths.values()) {

@@ -302,13 +302,15 @@ class ApiKeyAuthHandlerTest {
                     c.post(port, "localhost", "/R4/validate").putHeader("Authorization", "Basic abc").send(),
                     c.get(port, "localhost", "/igs/x/1.0.0/dependencies").send(),
                     c.get(port, "localhost", "/igs/x/1.0.0/conformance").send(),
+                    c.get(port, "localhost", "/igs/x/1.0.0/profiles").send(),
                     c.get(port, "localhost", "/health").send()));
         }).onComplete(ctx.succeeding(cf -> ctx.verify(() -> {
             List<String> bodies = cf.<HttpResponse<Buffer>>list().stream().map(HttpResponse::bodyAsString).toList();
             String admin = "system administrator|system|ADMIN|ADMIN";
             String trial = "trial validator|trial|VALIDATE|VALIDATE";
             // Package reads run as the trial validator too (code review): never with the system organisation's view.
-            assertEquals(List.of(admin, admin, trial, trial, trial, "anonymous"), bodies);
+            // Spec 016 FR-002: /profiles is a package read like /dependencies.
+            assertEquals(List.of(admin, admin, trial, trial, trial, trial, "anonymous"), bodies);
             org.mockito.Mockito.verify(repository, org.mockito.Mockito.never()).findActive(anyString());
             org.mockito.Mockito.verify(repository, org.mockito.Mockito.atLeastOnce()).touch(
                     org.mockito.ArgumentMatchers.eq(nzi.fhir.validator.core.Constant.SYS_ORG_ADMIN_API_KEY_UUID),
@@ -352,6 +354,7 @@ class ApiKeyAuthHandlerTest {
                             c.post(port, "localhost", "/R4/validator").send(),
                             c.post(port, "localhost", "/R4/validate").send(),
                             c.get(port, "localhost", "/igs/x/1.0.0/dependencies").send(),
+                            c.get(port, "localhost", "/igs/x/1.0.0/profiles").send(),
                             c.get(port, "localhost", "/health").send()))
                     .compose(closed -> {
                         ctx.verify(() -> verifyNoInteractions(repository)); // nothing is resolved while closed
@@ -361,11 +364,11 @@ class ApiKeyAuthHandlerTest {
         }).onComplete(ctx.succeeding(results -> ctx.verify(() -> {
             io.vertx.core.CompositeFuture closed = (io.vertx.core.CompositeFuture) results.get(0);
             List<HttpResponse<Buffer>> responses = closed.list();
-            for (int i = 0; i < 3; i++) {
+            for (int i = 0; i < 4; i++) {
                 assertEquals(503, responses.get(i).statusCode(), responses.get(i).bodyAsString());
                 assertEquals("5", responses.get(i).getHeader("Retry-After"));
             }
-            assertEquals(200, responses.get(3).statusCode(), "open paths aren't gated");
+            assertEquals(200, responses.get(4).statusCode(), "open paths aren't gated");
             assertEquals(200, ((HttpResponse<?>) results.get(1)).statusCode(), "open gate: served");
             ctx.completeNow();
         })));
@@ -498,6 +501,7 @@ class ApiKeyAuthHandlerTest {
         assertTrue(administrative(get, "/R4/validator"));
         assertTrue(administrative(io.vertx.core.http.HttpMethod.DELETE, "/igs/a/1.0.0"));
         assertFalse(administrative(get, "/igs/a/1.0.0/dependencies"));
+        assertFalse(administrative(get, "/igs/a/1.0.0/profiles")); // spec 016: a package read, not administrative
         assertFalse(administrative(io.vertx.core.http.HttpMethod.OPTIONS, "/igs"));
         assertFalse(administrative(get, "/igsx"));
     }

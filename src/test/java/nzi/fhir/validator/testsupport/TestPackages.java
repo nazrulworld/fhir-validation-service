@@ -81,6 +81,31 @@ public final class TestPackages {
     }
 
     /**
+     * An R4 NPM package ({@code .tgz}) with the usual {@code package/package.json} plus every entry of {@code files}
+     * written verbatim at its key path (e.g. {@code package/StructureDefinition-foo.json},
+     * {@code package/example/x.json}, or a deliberately broken file), in map order (spec 016).
+     */
+    public static byte[] rawPackage(String name, String version, Map<String, String> files) {
+        JsonObject packageJson = new JsonObject()
+                .put("name", name)
+                .put("version", version)
+                .put("fhirVersions", new JsonArray().add("4.0.1"))
+                .put("type", "fhir.ig")
+                .put("dependencies", new JsonObject().put("hl7.fhir.r4.core", "4.0.1"));
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (TarArchiveOutputStream tar = new TarArchiveOutputStream(new GzipCompressorOutputStream(bytes))) {
+            tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX);
+            add(tar, "package/package.json", packageJson.encodePrettily());
+            for (Map.Entry<String, String> file : files.entrySet()) {
+                add(tar, file.getKey(), file.getValue());
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        return bytes.toByteArray();
+    }
+
+    /**
      * An R4 IG package ({@code .tgz}) holding the given StructureDefinitions, the replacement for registering
      * loose profiles (removed in 2.0.0).
      */

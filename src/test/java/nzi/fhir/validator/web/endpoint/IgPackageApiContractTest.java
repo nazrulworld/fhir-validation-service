@@ -174,6 +174,111 @@ class IgPackageApiContractTest extends BaseTestContainer {
                 })));
     }
 
+    /** Source URL: uploadOverTheCompressedLimitIsRefusedBeforeReading counts UPLOAD rows in the shared schema. */
+    private Future<Void> storeAsUrl(byte[] tgz) {
+        return app.bootstrap().services().igPackageService().registerIg(tgz, false, "URL").mapEmpty();
+    }
+
+    private Future<io.vertx.ext.web.client.HttpResponse<Buffer>> profiles(String name, String version) {
+        return app.client().get(app.port(), "localhost", "/igs/" + name + "/" + version + "/profiles")
+                .putHeader("Authorization", AppHarness.VALIDATOR_AUTH).timeout(10_000).send();
+    }
+
+    /** Spec 016 US1, FR-005, FR-005a, FR-006, FR-008, SC-002: read from the resources, sorted, unreadable reported. */
+    @Test
+    void profilesOfStoredPackage(VertxTestContext ctx) {
+        String base = "http://example.org/fhir/StructureDefinition/";
+        Map<String, String> files = new java.util.LinkedHashMap<>();
+        files.put("package/StructureDefinition-foo.json", TestPackages.requiredPatientElements(base + "zz-bar-profile", "gender").encode());
+        files.put("package/StructureDefinition-aa.json", TestPackages.requiredPatientElements(base + "aa-profile", "birthDate").encode());
+        files.put("package/broken.json", "{\"resourceType\": ");
+        storeAsUrl(TestPackages.rawPackage("contract.profiles", "1.0.0", files))
+                .compose(v -> profiles("contract.profiles", "1.0.0"))
+                .onComplete(ctx.succeeding(r -> ctx.verify(() -> {
+                    assertEquals(200, r.statusCode(), r.bodyAsString());
+                    JsonObject body = r.bodyAsJsonObject();
+                    nzi.fhir.validator.testsupport.ContractAssertions.assertDeclaredBySchema(body, "PackageProfileList",
+                            "name", "version", "profiles", "unreadable");
+                    assertEquals("contract.profiles", body.getString("name"));
+                    assertEquals("1.0.0", body.getString("version"));
+                    List<String> urls = new java.util.ArrayList<>();
+                    for (Object entry : body.getJsonArray("profiles")) {
+                        nzi.fhir.validator.testsupport.ContractAssertions.assertDeclaredBySchema((JsonObject) entry, "PackageProfile", "url");
+                        urls.add(((JsonObject) entry).getString("url"));
+                    }
+                    assertEquals(List.of(base + "aa-profile", base + "zz-bar-profile"), urls);
+                    assertTrue(urls.contains(base + "zz-bar-profile"), "found by exact canonical URL, not file name");
+                    assertEquals(List.of("broken.json"), body.getJsonArray("unreadable").getList());
+                    ctx.completeNow();
+                })));
+    }
+
+    /** Spec 016 US1-5, FR-009: a package without StructureDefinitions is a valid, empty answer. */
+    @Test
+    void profilesOfPackageWithoutStructureDefinitions(VertxTestContext ctx) {
+        storeAsUrl(TestPackages.rawPackage("contract.empty", "1.0.0", Map.of()))
+                .compose(v -> profiles("contract.empty", "1.0.0"))
+                .onComplete(ctx.succeeding(r -> ctx.verify(() -> {
+                    assertEquals(200, r.statusCode(), r.bodyAsString());
+                    assertTrue(r.bodyAsJsonObject().getJsonArray("profiles").isEmpty());
+                    assertTrue(r.bodyAsJsonObject().getJsonArray("unreadable").isEmpty());
+                    ctx.completeNow();
+                })));
+    }
+
+    /** Spec 016 US2-6, FR-004. */
+    @Test
+    void profilesOfUnknownPackageIs404(VertxTestContext ctx) {
+        profiles("unknown.pkg", "1.0.0").onComplete(ctx.succeeding(r -> ctx.verify(() -> {
+            assertProblem(r, 404, "package-not-found");
+            ctx.completeNow();
+        })));
+    }
+
+    /** Spec 016 FR-009a: the version is matched exactly, as for /dependencies. */
+    @Test
+    void profilesWithVersionSeriesIs404(VertxTestContext ctx) {
+        storeAsUrl(TestPackages.rawPackage("contract.series", "1.2.0", Map.of()))
+                .compose(v -> Future.all(profiles("contract.series", "1.2.x"), profiles("contract.series", "latest")))
+                .onComplete(ctx.succeeding(cf -> ctx.verify(() -> {
+                    assertProblem(cf.resultAt(0), 404, "package-not-found");
+                    assertProblem(cf.resultAt(1), 404, "package-not-found");
+                    ctx.completeNow();
+                })));
+    }
+
+    /** Spec 016 SC-001: a real published IG; the expected URL is read from the profile fixture itself. */
+    @Test
+    void dkCoreProfilesIncludeDkCorePatient(VertxTestContext ctx) {
+        String expected = new JsonObject(Fixtures.buffer("fhir/profiles/dk/StructureDefinition-dk-core-patient.json")).getString("url");
+        storeAsUrl(Fixtures.bytes(Fixtures.DK_CORE_IG))
+                .compose(p -> profiles("hl7.fhir.dk.core", "3.4.0"))
+                .onComplete(ctx.succeeding(r -> ctx.verify(() -> {
+                    assertEquals(200, r.statusCode(), r.bodyAsString());
+                    List<String> urls = r.bodyAsJsonObject().getJsonArray("profiles").stream()
+                            .map(e -> ((JsonObject) e).getString("url")).toList();
+                    assertTrue(urls.contains(expected), expected + " not in " + urls);
+                    assertTrue(r.bodyAsJsonObject().getJsonArray("unreadable").isEmpty());
+                    ctx.completeNow();
+                })));
+    }
+
+    /** Spec 016 US3, FR-012: the deprecated file listing stays deprecated and points clients to /profiles. */
+    @Test
+    @SuppressWarnings("unchecked")
+    void conformanceOperationPointsToProfiles() throws java.io.IOException {
+        java.util.Map<String, Object> root;
+        try (java.io.InputStream in = getClass().getResourceAsStream("/openapi.yaml")) {
+            root = new org.yaml.snakeyaml.Yaml().load(java.util.Objects.requireNonNull(in));
+        }
+        java.util.Map<String, Object> paths = (java.util.Map<String, Object>) root.get("paths");
+        java.util.Map<String, Object> get = (java.util.Map<String, Object>)
+                ((java.util.Map<String, Object>) paths.get("/igs/{name}/{version}/conformance")).get("get");
+        assertEquals(Boolean.TRUE, get.get("deprecated"));
+        assertTrue(String.valueOf(get.get("description")).contains("/igs/{name}/{version}/profiles"),
+                "description: " + get.get("description"));
+    }
+
     @Test
     void dependenciesOfUnknownPackageIs404(VertxTestContext ctx) {
         app.client().get(app.port(), "localhost", "/igs/unknown.pkg/1.0.0/dependencies").putHeader("Authorization", AppHarness.VALIDATOR_AUTH).timeout(5_000).send()

@@ -176,4 +176,44 @@ class IgPackageServiceTest extends BaseTestContainer {
                     ctx.completeNow();
                 })));
     }
+    /**
+     * Spec 016 (FR-005, FR-007, FR-009): the profiles of a stored package come from its own resources, never from its
+     * dependencies; a package without StructureDefinitions gives an empty list.
+     */
+    @Test
+    void listPackageProfilesListsOnlyThePackagesOwnStructureDefinitions(VertxTestContext ctx) {
+        String base = "http://example.org/fhir/StructureDefinition/";
+        byte[] dep = nzi.fhir.validator.testsupport.TestPackages.npmPackage("prof.dep", "1.0.0", java.util.Map.of(),
+                java.util.List.of(nzi.fhir.validator.testsupport.TestPackages.requiredPatientElements(base + "dep-only", "gender")));
+        byte[] main = nzi.fhir.validator.testsupport.TestPackages.npmPackage("prof.main", "1.0.0",
+                java.util.Map.of("prof.dep", "1.0.0"),
+                java.util.List.of(nzi.fhir.validator.testsupport.TestPackages.requiredPatientElements(base + "main-only", "birthDate")));
+        byte[] terminology = nzi.fhir.validator.testsupport.TestPackages.terminologyPackage("6.0.2");
+        nzi.fhir.validator.core.security.Caller system = nzi.fhir.validator.core.security.Caller.system("system");
+        igPackageService.registerIg(dep, false)
+                .compose(v -> igPackageService.registerIg(main, false))
+                .compose(v -> igPackageService.registerIg(terminology, false))
+                .compose(v -> igPackageService.listPackageProfiles(system, "prof.main", "1.0.0"))
+                .compose(profiles -> {
+                    ctx.verify(() -> {
+                        assertEquals("prof.main", profiles.getString("name"));
+                        assertEquals("1.0.0", profiles.getString("version"));
+                        assertEquals(1, profiles.getJsonArray("profiles").size(), profiles.encode());
+                        JsonObject entry = profiles.getJsonArray("profiles").getJsonObject(0);
+                        assertEquals(base + "main-only", entry.getString("url"));
+                        assertEquals("Patient", entry.getString("type"));
+                        assertEquals("resource", entry.getString("kind"));
+                        assertEquals("constraint", entry.getString("derivation"));
+                        assertEquals(Boolean.FALSE, entry.getBoolean("abstract"));
+                        assertFalse(entry.containsKey("version"), "absent fields are omitted, not null");
+                        assertTrue(profiles.getJsonArray("unreadable").isEmpty());
+                    });
+                    return igPackageService.listPackageProfiles(system, "hl7.terminology.r4", "6.0.2");
+                })
+                .onComplete(ctx.succeeding(profiles -> ctx.verify(() -> {
+                    assertTrue(profiles.getJsonArray("profiles").isEmpty(), profiles.encode());
+                    assertTrue(profiles.getJsonArray("unreadable").isEmpty());
+                    ctx.completeNow();
+                })));
+    }
 }
