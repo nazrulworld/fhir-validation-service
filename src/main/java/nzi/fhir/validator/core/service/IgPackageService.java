@@ -10,6 +10,7 @@ import io.vertx.sqlclient.SqlClient;
 import nzi.fhir.validator.core.enums.SupportedFhirVersion;
 import nzi.fhir.validator.core.npm.DependencyResolver;
 import nzi.fhir.validator.core.npm.PackageVersionComparator;
+import nzi.fhir.validator.core.npm.PackageProfiles;
 import nzi.fhir.validator.core.npm.PostgresPackageCacheManager;
 import nzi.fhir.validator.core.npm.PackageOwnership;
 import nzi.fhir.validator.core.npm.VersionSeries;
@@ -1275,6 +1276,44 @@ public class IgPackageService {
                         return Future.failedFuture(e);
                     }
                 });
+    }
+
+    /**
+     * The StructureDefinitions of a stored package, read from the resources (spec 016); 404 problem if it is not
+     * stored, or {@code caller} may not use it (spec 005: the same answer). {@code version} is matched exactly. Files
+     * that are not well-formed JSON are listed in {@code unreadable} and logged, never turned into an error.
+     */
+    public Future<JsonObject> listPackageProfiles(Caller caller, String name, String version) {
+        return packageAccess(pgPool, name, version)
+                .compose(access -> AccessPolicy.canUse(caller, access.orElse(null))
+                        ? cacheManager.loadRawPackage(name, version) : Future.succeededFuture(null))
+                .compose(raw -> raw == null ? Future.failedFuture(notStored(name, version)) : cacheManager.readProfiles(raw))
+                .map(result -> {
+                    // Logged here, on the request's context, so the line carries its request id (Principle VII).
+                    result.unreadable().forEach(file -> logger.warn("Unreadable file {} in IG {}#{}", file, name, version));
+                    JsonArray profiles = new JsonArray();
+                    for (PackageProfiles.ProfileSummary p : result.profiles()) {
+                        JsonObject entry = new JsonObject().put("url", p.url());
+                        putIfPresent(entry, "version", p.version());
+                        putIfPresent(entry, "name", p.name());
+                        putIfPresent(entry, "type", p.type());
+                        putIfPresent(entry, "kind", p.kind());
+                        putIfPresent(entry, "derivation", p.derivation());
+                        putIfPresent(entry, "abstract", p.abstractFlag());
+                        profiles.add(entry);
+                    }
+                    return new JsonObject()
+                            .put("name", name)
+                            .put("version", version)
+                            .put("profiles", profiles)
+                            .put("unreadable", new JsonArray(result.unreadable()));
+                });
+    }
+
+    private static void putIfPresent(JsonObject entry, String field, Object value) {
+        if (value != null) {
+            entry.put(field, value);
+        }
     }
 
     /** Owner and sharing of a stored package (with the owner's short name), or empty when it isn't stored. */

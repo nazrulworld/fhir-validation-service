@@ -108,9 +108,9 @@ public class ApiKeyAuthHandler {
 
     private static final java.util.regex.Pattern ADMIN_PATHS =
             java.util.regex.Pattern.compile("^/(igs|igs/(upload|register)|igs/[^/]+/[^/]+|[^/]+/validator)/?$");
-    /** Validation and the package reads: VALIDATE or ADMIN with a key. */
+    /** Validation and the package reads ({@code /dependencies}, {@code /conformance}, {@code /profiles}): VALIDATE or ADMIN with a key. */
     private static final java.util.regex.Pattern VALIDATE_PATHS =
-            java.util.regex.Pattern.compile("^/([^/]+/validate|igs/[^/]+/[^/]+/(dependencies|conformance))/?$");
+            java.util.regex.Pattern.compile("^/([^/]+/validate|igs/[^/]+/[^/]+/(dependencies|conformance|profiles))/?$");
 
     /**
      * A class of keyed paths: the roles a key needs, and (spec 009 FR-018) the fixed caller the request runs as while

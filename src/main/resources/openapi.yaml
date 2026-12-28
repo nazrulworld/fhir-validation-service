@@ -888,6 +888,10 @@ paths:
         - apiKey: []
       deprecated: true
       summary: Files of a stored IG package (deprecated; not a conformance report)
+      description: >-
+        Deprecated: this is a listing of the package's file names, not a conformance report, and file names do not
+        reliably identify profiles. To find out which profiles a package provides, use
+        `GET /igs/{name}/{version}/profiles`, which reads each StructureDefinition's canonical `url`.
       parameters:
         - name: name
           in: path
@@ -915,6 +919,51 @@ paths:
                     type: array
                     items:
                       type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PackageNotFound'
+        '500':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+
+  /igs/{name}/{version}/profiles:
+    get:
+      operationId: igPackageApiListProfiles
+      security:
+        - apiKey: []
+      summary: Profiles (StructureDefinitions) of a stored IG package
+      description: >-
+        Lists every StructureDefinition in the package's own conformance content (the `.json` files directly in its
+        `package` folder, the files the validator loads), read from the resources themselves rather than from file
+        names. It does not list resources from the package's dependencies or from its example folder. Use it to find
+        out whether a package provides a profile: compare `url` exactly. Requires a VALIDATE or ADMIN key. A package
+        the caller's organisation owns, any shareable package, and (for the system organisation) every package can be
+        read; any other package answers 404, the same as a package that is not stored. While access control is
+        disabled the request runs as the trial validator, as the other package reads do. `{version}` is matched exactly
+        (no version series or `latest`). Files that could not be read as JSON are listed in `unreadable`; when it is
+        not empty, treat `profiles` as possibly incomplete.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: version
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Profiles of the package (possibly none)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PackageProfileList'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1385,6 +1434,59 @@ components:
                 description: Short name of the owning organisation
               shareable:
                 type: boolean
+
+    PackageProfileList:
+      type: object
+      required: [name, version, profiles, unreadable]
+      properties:
+        name:
+          type: string
+          description: Package name
+        version:
+          type: string
+          description: Package version
+        profiles:
+          type: array
+          description: StructureDefinitions of the package, sorted by url, then version (absent first)
+          items:
+            $ref: '#/components/schemas/PackageProfile'
+        unreadable:
+          type: array
+          description: >-
+            Files in the package folder that could not be read as JSON (not well-formed, or not a JSON object);
+            sorted; empty when every file was read. When not empty, `profiles` may be incomplete.
+          items:
+            type: string
+
+    PackageProfile:
+      type: object
+      description: >-
+        One StructureDefinition; values are copied from the resource. Optional fields are omitted when the resource
+        does not carry them.
+      required: [url]
+      properties:
+        url:
+          type: string
+          description: Canonical URL (StructureDefinition.url); match it exactly
+          example: http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient
+        version:
+          type: string
+          description: Business version of the StructureDefinition (not the package version)
+        name:
+          type: string
+          description: Computer-friendly name
+        type:
+          type: string
+          description: Type constrained or defined, e.g. Patient or Extension
+        kind:
+          type: string
+          description: primitive-type, complex-type, resource or logical
+        derivation:
+          type: string
+          description: constraint or specialization
+        abstract:
+          type: boolean
+          description: Whether the StructureDefinition is abstract
 
     PackageInUseProblem:
       allOf:
