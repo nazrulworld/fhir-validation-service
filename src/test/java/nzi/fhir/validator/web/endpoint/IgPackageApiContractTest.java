@@ -263,6 +263,45 @@ class IgPackageApiContractTest extends BaseTestContainer {
                 })));
     }
 
+    /** Spec 016 FR-010: a stored archive that no longer parses is a 500 problem without internal detail. */
+    @Test
+    void profilesOfCorruptStoredArchiveIs500(VertxTestContext ctx) {
+        String schema = nzi.fhir.validator.core.config.ApplicationConfig.DB_POSTGRES_SCHEMA_NAME;
+        var pool = app.bootstrap().services().pool();
+        pool.preparedQuery("INSERT INTO " + schema + ".fhir_implementation_guides "
+                        + "(ig_package_id, ig_package_version, ig_package_meta, dependencies, content_raw, source) "
+                        + "VALUES ($1, $2, '{}'::jsonb, $3, $4, 'URL')")
+                .execute(io.vertx.sqlclient.Tuple.of("contract.corrupt", "1.0.0", new String[0], Buffer.buffer("not a gzip archive")))
+                .compose(v -> profiles("contract.corrupt", "1.0.0"))
+                .compose(r -> pool.preparedQuery("DELETE FROM " + schema + ".fhir_implementation_guides "
+                                + "WHERE ig_package_id = $1").execute(io.vertx.sqlclient.Tuple.of("contract.corrupt"))
+                        .map(r))
+                .onComplete(ctx.succeeding(r -> ctx.verify(() -> {
+                    JsonObject problem = assertProblem(r, 500, "internal-error");
+                    String detail = problem.getString("detail", "");
+                    assertFalse(detail.contains("Exception") || detail.toLowerCase(java.util.Locale.ROOT).contains("gzip"),
+                            "no internal detail: " + detail);
+                    ctx.completeNow();
+                })));
+    }
+
+    /** Spec 016 edge case: path parameters are decoded before lookup, as for /dependencies. */
+    @Test
+    void profilesOfUrlEncodedPathParameters(VertxTestContext ctx) {
+        storeAsUrl(TestPackages.rawPackage("contract.encoded", "1.0.0+build.1", Map.of()))
+                .compose(v -> Future.all(profiles("contract.encoded", "1.0.0%2Bbuild.1"),
+                        app.client().get(app.port(), "localhost", "/igs/contract.encoded/1.0.0%2Bbuild.1/dependencies")
+                                .putHeader("Authorization", AppHarness.VALIDATOR_AUTH).timeout(10_000).send()))
+                .onComplete(ctx.succeeding(cf -> ctx.verify(() -> {
+                    io.vertx.ext.web.client.HttpResponse<Buffer> profiles = cf.resultAt(0);
+                    io.vertx.ext.web.client.HttpResponse<Buffer> dependencies = cf.resultAt(1);
+                    assertEquals(200, profiles.statusCode(), profiles.bodyAsString());
+                    assertEquals("1.0.0+build.1", profiles.bodyAsJsonObject().getString("version"));
+                    assertEquals(dependencies.statusCode(), profiles.statusCode(), dependencies.bodyAsString());
+                    ctx.completeNow();
+                })));
+    }
+
     /** Spec 016 US3, FR-012: the deprecated file listing stays deprecated and points clients to /profiles. */
     @Test
     @SuppressWarnings("unchecked")

@@ -149,6 +149,18 @@ class ApiKeyAuthIT extends BaseTestContainer {
                 })));
     }
 
+    /** Spec 016 SC-003: an unknown key gets the same 401 on /profiles as on /dependencies. */
+    @Test
+    void packageReadsRefuseAnInvalidKey(Vertx vertx, VertxTestContext ctx) {
+        start(vertx, new JsonObject())
+                .compose(a -> Future.all(req("GET", "/igs/none/1.0.0/profiles", "not-a-real-key").send(),
+                        req("GET", "/igs/none/1.0.0/dependencies", "not-a-real-key").send()))
+                .onComplete(ctx.succeeding(cf -> ctx.verify(() -> {
+                    cf.<HttpResponse<Buffer>>list().forEach(r -> assertProblem(r, 401, "unauthorized"));
+                    ctx.completeNow();
+                })));
+    }
+
     @Test
     void validationRequiresAKeyAndHonoursRevocation(Vertx vertx, VertxTestContext ctx) {
         start(vertx, new JsonObject())
