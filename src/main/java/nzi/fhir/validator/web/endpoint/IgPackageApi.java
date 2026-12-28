@@ -52,6 +52,11 @@ public class IgPackageApi {
                 .handler(ctx -> ErrorResponder.respond(ctx,
                         igPackageService.listPackageFiles(ApiKeyAuthHandler.caller(ctx), ctx.pathParam("name"),
                                 ctx.pathParam("version"))));
+        // Method: GET, Path: "/igs/:name/:version/profiles"
+        routerBuilder.operation("igPackageApiListProfiles")
+                .handler(ctx -> ErrorResponder.respond(ctx,
+                        igPackageService.listPackageProfiles(ApiKeyAuthHandler.caller(ctx), ctx.pathParam("name"),
+                                ctx.pathParam("version"))));
         // Method: POST, Path: "/igs/upload"
         routerBuilder.operation("igPackageApiUploadIg")
                 .handler(this::handleUploadAndRegisterIg);

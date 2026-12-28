@@ -99,6 +99,16 @@ public class PostgresPackageCacheManager {
     }
 
     /**
+     * The StructureDefinitions of a stored archive (spec 016): parsed and scanned in one task on the package worker
+     * pool. A stored archive that no longer parses fails with the underlying exception, which callers answer as 500
+     * (not the 400 {@code invalid-request} that {@link #parse(byte[])} gives for uploads).
+     */
+    public Future<PackageProfiles.Result> readProfiles(Buffer raw) {
+        return parser.executeBlocking(
+                () -> PackageProfiles.extract(NpmPackage.fromPackage(new ByteArrayInputStream(raw.getBytes()))), false);
+    }
+
+    /**
      * Checks, parses (off the event loop) and stores a package archive, replacing a stored package with the same
      * name and version.
      *
