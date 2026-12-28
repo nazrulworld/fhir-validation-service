@@ -6,6 +6,17 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `GET /igs/{name}/{version}/profiles` lists the StructureDefinitions of a stored IG package (`url`, `version`, `name`,
+  `type`, `kind`, `derivation`, `abstract`, sorted by `url`), read from the resources rather than from file names, plus
+  `unreadable` for files that are not well-formed JSON. It takes the same keys and access rules as `/dependencies`.
+  Use it instead of the deprecated `/conformance` file listing to find out which package provides a profile.
+
+### Changed
+
+- The description of the deprecated `/conformance` operation points to `/profiles`.
+
 ## [1.1.0] - 2026-12-27
 
 ### Added
